@@ -27,13 +27,14 @@ if (-not $EnableCodegen) { $env:GGML_VK_DISABLE_CODEGEN = '1' }
 $main = Join-Path $ModelsDir 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
 if (-not (Test-Path $main)) { throw "Model not found: $main (pass -ModelsDir)" }
 $llamaArgs = @(
-    '-m', $main, '--host', '127.0.0.1', '--port', "$Port", '-dev', $Device, '-ngl', '99', '-fa', 'on',
+    '-m', $main, '--alias', 'muse-glimmer-30b', '--host', '127.0.0.1', '--port', "$Port", '-dev', $Device, '-ngl', '99', '-fa', 'on',
     '--jinja', '-np', '1', '-c', "$Ctx", '-ctk', $KV, '-ctv', $KV, '-fit', 'off'
 )
 if ($Vision) { $llamaArgs += @('--mmproj', (Join-Path $ModelsDir 'mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf')) }
 if ($Draft) {
     $llamaArgs += @('-md', (Join-Path $ModelsDir 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf'),
         '--spec-type', 'draft-dflash', '--spec-draft-n-max', "$DraftNMax", '--n-gpu-layers-draft', '99')
+    if ($Device -notmatch ',') { $llamaArgs += @('--spec-draft-device', $Device) }
 }
 if ($Ubatch -gt 0) { $llamaArgs += @('-ub', "$Ubatch") }
 if ($ExtraArgs.Count -gt 0) { $llamaArgs += $ExtraArgs }

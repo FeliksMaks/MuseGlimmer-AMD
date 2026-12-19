@@ -64,6 +64,30 @@ Notes:
   counts with the rate (e.g. draft accepted 195/410 vs 190/451 changes with prompt and rep).
 - Draft block size is 16 (n_extract 5), so n_max 12 gives verify batches <= 13, all inside the 16x16 narrow tile.
 
+## RX 7900 XT eGPU draft sweep
+
+Windows, one external RX 7900 XT with both target and drafter on that device. The target used an 8,192-token allocation and F16 KV. Each request generated 256 tokens at temperature 0 after a separate warm-up. The table reports the median of all timed repeats. The parenthesized counts are exact matches with that backend's plain greedy token stream, per prompt.
+
+| Backend and draft setting | Code tok/s | Prose tok/s | Facts tok/s |
+| --- | ---: | ---: | ---: |
+| Tuned Vulkan, plain | 39.84 | 40.28 | 40.30 |
+| Tuned Vulkan, width 12 | 86.43 (3/3) | 79.38 (2/3) | 51.11 (0/3) |
+| Tuned Vulkan, width 12, confidence cutoff 0.15 | 85.39 (2/2) | 79.25 (1/2) | 52.38 (0/2) |
+| Tuned Vulkan, width 12, confidence cutoff 0.45 | 72.71 (1/2) | 92.82 (0/2) | 64.06 (0/2) |
+| Tuned Vulkan, width 12, Q8_0 draft KV | 91.17 (2/2) | 81.40 (0/2) | 55.14 (0/2) |
+| ROCm, plain | 37.85 | 37.45 | 37.86 |
+| ROCm, width 11 | 92.52 (0/3) | 85.19 (3/3) | 61.11 (0/3) |
+
+The code prompt is the palindrome example above. The prose prompt is “Explain in a short paragraph how TCP congestion control reacts to packet loss.” The facts prompt is “Explain how a total solar eclipse differs from an annular solar eclipse in simple terms.”
+
+ROCm width 11 was faster than the default tuned Vulkan width 12 on all three prompts. The Vulkan confidence cutoff 0.45 traded code throughput for higher prose and factual throughput. Vulkan Q8_0 draft KV raised all three sample medians, but exact parity regressed on prose. The launch defaults remain unchanged. For exact greedy output on these probes, use plain decoding.
+
+A Vulkan split-K cap experiment removed split reductions for the large Q4_K projections with 9–16 verification columns. It passed 137/137 Q4_K matmul cases. With the same binary and width 12, the cap reduced the code median from 91.23 to 88.36 tok/s, left prose at about 79 tok/s, and raised facts from 52.47 to 54.84 tok/s. Greedy token streams changed on some probes. The cap was dropped.
+
+Both Vulkan width 12 with Q8_0 draft KV and ROCm width 11 loaded at 131,072 tokens allocated with Q8_0 target KV and the vision projector. Both correctly labeled a synthetic image's colored shapes through the `muse-glimmer-30b` API alias. One short 128-token run per prompt yielded **111.1 / 55.1 / 68.7 tok/s** for Vulkan and **116.3 / 57.8 / 69.2 tok/s** for ROCm (code / prose / facts). These were short prompts in the larger allocation. Full-context throughput and exact token parity were not measured for this smoke test.
+
+To reproduce the comparisons, use `scripts/dflash_bench.py` with the same `--prompt` and `--n`. Save the run with `--no-draft --receipt plain.json` and pass `--reference plain.json` for the draft run. Select `--nmax 12` or `--nmax 11` for Vulkan or ROCm respectively. Use `--pmin 0.45` or `--ctkd q8_0 --ctvd q8_0` for the corresponding variants. The benchmark script's standard summary discards the first measured repeat after warm-up; the table above includes all timed repeats.
+
 ## 4. Knob sweep (tuned Vulkan, p512 / p2048 / n64, r=1)
 
 | Change | pp512 | pp2048 | tg64 | Verdict |

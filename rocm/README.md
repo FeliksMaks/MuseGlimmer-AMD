@@ -36,10 +36,10 @@ ROCm wins prefill by ~16 % and DFlash marginally; Vulkan wins plain decode (~6 %
 Manual flags:
 
 `@
-llama-server.exe -m Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf --host 127.0.0.1 --port 8080 -dev ROCm0 -ngl 99 -fa on
+llama-server.exe -m Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf --alias muse-glimmer-30b --host 127.0.0.1 --port 8080 -dev ROCm0 -ngl 99 -fa on
   --jinja -np 1 -c 131072 -ctk q8_0 -ctv q8_0 --mmproj mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf
   -md dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --spec-type draft-dflash --spec-draft-n-max 11
-  --n-gpu-layers-draft 99
+  --n-gpu-layers-draft 99 --spec-draft-device ROCm0 -fit off
 `@
 
 ## DFlash n_max on ROCm

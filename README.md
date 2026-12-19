@@ -36,6 +36,8 @@ Testbed: **Radeon RX 7900 XT** 20 GB (RDNA 3, 84 CU, ~800 GB/s GDDR6, 96 MB Infi
 | Speculative DFlash decode, warm (tok/s) | **92.8** (n_max 11) |
 | 8060S iGPU prefill pp512 / decode (tok/s) | 406.5 / 14.1 |
 
+See the [three-prompt eGPU sweep](BENCHMARKS.md#rx-7900-xt-egpu-draft-sweep) for the effect of confidence thresholds, draft-cache precision, and backend choice. It includes greedy token agreement with a plain run for each backend. Both launch scripts register the API model as `muse-glimmer-30b`.
+
 ### Against the hardware ceiling
 
 - **Plain decode** is memory-bandwidth bound: 15.686 GB of weights streamed per token -> **47.9 tok/s** at the measured
@@ -69,8 +71,7 @@ Testbed: **Radeon RX 7900 XT** 20 GB (RDNA 3, 84 CU, ~800 GB/s GDDR6, 96 MB Infi
 6. **Speculative draft length re-swept.** `n_max` 7 -> 12: 90.5 vs 75.8 tok/s, and also best on a lower-acceptance
    prompt (60.9 vs 57.0 at n=11). Stock builds must stay at 7 (45.7 tok/s at n=12).
 7. **Correctness gates.** `test-backend-ops test -b Vulkan1 -o MUL_MAT -p type_a=q4_K` -> **137/137 OK**; greedy
-   128-token output byte-identical between stock and tuned builds for plain and DFlash; DFlash output identical to
-   plain; vision + DFlash smoke test OK.
+   The original 128-token check matched stock and tuned builds in both modes and matched plain with DFlash on that prompt. The wider sweep records prompt-dependent differences. Vision and DFlash passed the smoke test together.
 
 ## Quick start (Windows, PowerShell 5.1)
 
@@ -143,7 +144,7 @@ scripts/
 
 - `GGML_VK_DISABLE_CODEGEN=1 test-backend-ops.exe test -b Vulkan1 -o MUL_MAT -p type_a=q4_K`: **137/137 OK**.
 - `scripts/compare_servers.py`: 128-token greedy completion at temperature 0, seed 1: stock and tuned content MD5
-  identical for plain and DFlash; tuned DFlash output identical to plain.
+  identical for plain and DFlash on that probe. The multi-prompt sweep records cases where DFlash output diverged from plain.
 - Vision smoke (131k q8_0 KV + mmproj + DFlash n_max 12): image described correctly; 48-token reply 130.5 tok/s
   (draft 43/48 accepted, mean length 11.75); 96-token run 108 tok/s.
 

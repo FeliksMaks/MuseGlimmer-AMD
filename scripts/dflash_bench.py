@@ -42,6 +42,8 @@ ap.add_argument('--env', action='append', default=[], help='KEY=VALUE passed to 
 ap.add_argument('--no-draft', action='store_true')
 ap.add_argument('--tag', default='')
 ap.add_argument('--log-dir', default=ROOT)
+ap.add_argument('--receipt', help='write timings and generated token IDs as JSON')
+ap.add_argument('--reference', help='compare generated token IDs with a plain decode receipt for the same prompt')
 ap.add_argument('--prompt', default='Write a Python function that checks whether a string is a palindrome, then explain how it works.')
 ap.add_argument('extra', nargs=argparse.REMAINDER)
 a = ap.parse_args()
@@ -55,7 +57,7 @@ if not os.path.isfile(main_path):
     sys.exit('model not found: ' + main_path + ' (pass --models-dir)')
 
 args = [a.exe, '-m', main_path, '-fa', 'on', '-dev', a.dev, '-ngl', '99', '-c', a.ctx, '--jinja', '-np', '1',
-        '-lv', '4', '-fit', 'off', '--host', '127.0.0.1', '--port', str(a.port)]
+        '--alias', 'muse-glimmer-30b', '-lv', '4', '-fit', 'off', '--host', '127.0.0.1', '--port', str(a.port)]
 if not a.no_draft:
     args += ['-md', draft_path, '--spec-type', 'draft-dflash', '--spec-draft-n-max', a.nmax, '--n-gpu-layers-draft', '99']
     if a.nmin: args += ['--spec-draft-n-min', a.nmin]
@@ -79,7 +81,8 @@ base = 'http://127.0.0.1:%d' % a.port
 
 
 def req(prompt, n, cache=False):
-    body = {'prompt': prompt, 'n_predict': n, 'temperature': 0, 'seed': 1, 'ignore_eos': True, 'cache_prompt': cache}
+    body = {'prompt': prompt, 'n_predict': n, 'temperature': 0, 'seed': 1, 'ignore_eos': True,
+            'cache_prompt': cache, 'return_tokens': True}
     r = urllib.request.Request(base + '/completion', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(r, timeout=600) as f:
         return json.loads(f.read().decode())
@@ -105,9 +108,14 @@ try:
     load_t = time.time() - t0
     req('Hello.', a.warmup_n)
     res = []
+    token_streams = []
     for i in range(a.reps):
         r = req(a.prompt, a.n, False)
         t = r.get('timings', {})
+        tokens = r.get('tokens', [])
+        if len(tokens) != a.n or t.get('predicted_n') != a.n:
+            raise RuntimeError('The engine did not generate the requested number of tokens')
+        token_streams.append(tokens)
         res.append(t)
         print('TAG %s rep%d pred=%.2f tps prompt=%.1f tok/s gen=%d dur=%.2fs draft_n=%s acc=%s' % (
             a.tag, i, t.get('predicted_per_second', 0), t.get('prompt_per_second', 0),
@@ -117,6 +125,16 @@ try:
     med = statistics.median(vals)
     acc = [(x.get('draft_n_accepted', 0), x.get('draft_n', 0)) for x in res]
     print('SUMMARY %s load=%.1fs median=%.2f tps acc=%s' % (a.tag, load_t, med, acc), flush=True)
+    if a.reference:
+        with open(a.reference, encoding='utf-8') as reference_file:
+            reference = json.load(reference_file)
+        if reference['prompt'] != a.prompt or len(reference['tokens'][0]) != a.n:
+            raise ValueError('The reference needs the same prompt and output length')
+        parity = [tokens == reference['tokens'][0] for tokens in token_streams]
+        print('GREEDY TOKEN PARITY', parity, flush=True)
+    if a.receipt:
+        with open(a.receipt, 'w', encoding='utf-8') as receipt_file:
+            json.dump({'prompt': a.prompt, 'tokens': token_streams, 'timings': res, 'median_decode': med}, receipt_file, indent=2)
 finally:
     try:
         p.terminate()
