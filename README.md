@@ -38,6 +38,8 @@ Testbed: **Radeon RX 7900 XT** 20 GB (RDNA 3, 84 CU, ~800 GB/s GDDR6, 96 MB Infi
 
 See the [three-prompt eGPU sweep](BENCHMARKS.md#rx-7900-xt-egpu-draft-sweep) for the effect of confidence thresholds, draft-cache precision, and backend choice. It includes greedy token agreement with a plain run for each backend. Both launch scripts register the API model as `muse-glimmer-30b`.
 
+[AtomicChat IQ4_XS](ATOMICCHAT.md) has its own vision and DFlash2 results. The fine-tune uses the separate `muse-glimmer-30b-uncensored` API name.
+
 ### Against the hardware ceiling
 
 - **Plain decode** is memory-bandwidth bound: 15.686 GB of weights streamed per token -> **47.9 tok/s** at the measured

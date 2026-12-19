@@ -25,6 +25,9 @@ DRAFT = 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf'
 ap = argparse.ArgumentParser(description='Warm speculative DFlash benchmark for Muse-Glimmer 1.5 30B.')
 ap.add_argument('--exe', default=os.path.join(ROOT, 'bin', 'llama-server.exe'))
 ap.add_argument('--models-dir', default=os.path.join(ROOT, 'models'))
+ap.add_argument('--model-file', help='use a different Muse GGUF, for example AtomicChat IQ4_XS')
+ap.add_argument('--draft-file', help='use an explicit DFlash2 checkpoint path')
+ap.add_argument('--alias', default='muse-glimmer-30b')
 ap.add_argument('--dev', default='Vulkan1', help='compute device as listed by llama-server --list-devices')
 ap.add_argument('--port', type=int, default=18400)
 ap.add_argument('--nmax', default='12', help='--spec-draft-n-max (12 tuned Vulkan, 11 ROCm)')
@@ -51,13 +54,13 @@ extra = a.extra[1:] if a.extra and a.extra[0] == '--' else a.extra
 
 if not os.path.isfile(a.exe):
     sys.exit('llama-server.exe not found: ' + a.exe)
-main_path = os.path.join(a.models_dir, MAIN)
-draft_path = os.path.join(a.models_dir, DRAFT)
+main_path = a.model_file or os.path.join(a.models_dir, MAIN)
+draft_path = a.draft_file or os.path.join(a.models_dir, DRAFT)
 if not os.path.isfile(main_path):
     sys.exit('model not found: ' + main_path + ' (pass --models-dir)')
 
 args = [a.exe, '-m', main_path, '-fa', 'on', '-dev', a.dev, '-ngl', '99', '-c', a.ctx, '--jinja', '-np', '1',
-        '--alias', 'muse-glimmer-30b', '-lv', '4', '-fit', 'off', '--host', '127.0.0.1', '--port', str(a.port)]
+        '--alias', a.alias, '-lv', '4', '-fit', 'off', '--host', '127.0.0.1', '--port', str(a.port)]
 if not a.no_draft:
     args += ['-md', draft_path, '--spec-type', 'draft-dflash', '--spec-draft-n-max', a.nmax, '--n-gpu-layers-draft', '99']
     if a.nmin: args += ['--spec-draft-n-min', a.nmin]
