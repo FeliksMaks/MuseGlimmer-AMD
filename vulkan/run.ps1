@@ -1,0 +1,42 @@
+<#
+.SYNOPSIS
+  Starts the tuned Muse-Glimmer 1.5 30B llama-server on Vulkan.
+.EXAMPLE
+  .\vulkan\run.ps1 -ModelsDir D:\models\Muse-Glimmer-1.5-30B-GGUF -Ctx 131072 -KV q8_0 -Vision -Draft -DraftNMax 12
+#>
+param(
+    [string]$ModelsDir = '',
+    [string]$Exe = '',
+    [string]$Device = 'Vulkan1',
+    [int]$Port = 8080,
+    [int]$Ctx = 131072,
+    [ValidateSet('q8_0', 'q4_0')][string]$KV = 'q8_0',
+    [switch]$Vision,
+    [switch]$Draft,
+    [int]$DraftNMax = 12,
+    [int]$Ubatch = 0,
+    [switch]$EnableCodegen,
+    [switch]$DryRun,
+    [string[]]$ExtraArgs = @()
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $ModelsDir) { $ModelsDir = Join-Path $root 'models' }
+if (-not $Exe) { $Exe = Join-Path $root 'bin\llama-server.exe' }
+if (-not $EnableCodegen) { $env:GGML_VK_DISABLE_CODEGEN = '1' }
+$main = Join-Path $ModelsDir 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+if (-not (Test-Path $main)) { throw "Model not found: $main (pass -ModelsDir)" }
+$llamaArgs = @(
+    '-m', $main, '--host', '127.0.0.1', '--port', "$Port", '-dev', $Device, '-ngl', '99', '-fa', 'on',
+    '--jinja', '-np', '1', '-c', "$Ctx", '-ctk', $KV, '-ctv', $KV, '-fit', 'off'
+)
+if ($Vision) { $llamaArgs += @('--mmproj', (Join-Path $ModelsDir 'mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf')) }
+if ($Draft) {
+    $llamaArgs += @('-md', (Join-Path $ModelsDir 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf'),
+        '--spec-type', 'draft-dflash', '--spec-draft-n-max', "$DraftNMax", '--n-gpu-layers-draft', '99')
+}
+if ($Ubatch -gt 0) { $llamaArgs += @('-ub', "$Ubatch") }
+if ($ExtraArgs.Count -gt 0) { $llamaArgs += $ExtraArgs }
+if ($DryRun) { Write-Host ($Exe + ' ' + ($llamaArgs -join ' ')); return }
+Write-Host "Launching $Exe"
+& $Exe @llamaArgs

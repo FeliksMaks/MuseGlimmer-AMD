@@ -1,0 +1,93 @@
+From 497af65130f0199303c847bb15d7ecdd3fc14b87 Mon Sep 17 00:00:00 2001
+From: local <local@local>
+Date: Sat, 19 Dec 2026 11:00:52 +0100
+Subject: [PATCH 1/2] local: env hooks (MMV_MAX_COLS, MMVQ_ROWS) + narrow-N cm1
+ mmq tiles
+
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 47 ++++++++++++++++++++++++++--
+ 1 file changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 494a12532..e6caa1fb0 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -1809,7 +1809,15 @@ static vk_xe_fa_tuning_params get_xe_fa_tuning_params(const vk_device_struct * d
+ 
+ // CM2 uses narrow tiles for 5 <= N <= 32; CM1 uses them for 9 <= N <= 32.
+ static uint32_t ggml_vk_mul_mat_vec_max_cols(const vk_device & device) {
+-    return device->coopmat2 && !device->disable_narrow_mul_mat ? 4u : mul_mat_vec_max_cols;
++    static const uint32_t env_max = [] {
++        const char * e = getenv("GGML_VK_MMV_MAX_COLS");
++        return e ? (uint32_t) atoi(e) : 0u;
++    }();
++    uint32_t lim = device->coopmat2 && !device->disable_narrow_mul_mat ? 4u : mul_mat_vec_max_cols;
++    if (env_max && !device->coopmat2) {
++        lim = std::min(env_max, mul_mat_vec_max_cols);
++    }
++    return lim;
+ }
+ 
+ static uint32_t ggml_vk_gated_delta_net_shmem_size(uint32_t v, bool coopmat2, bool replay = false) {
+@@ -3228,10 +3236,41 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         };
+         // int8 MMQ helper: per-type cm1 shader, warptile passed as-is (carries DEVICE_ARCH in
+         // spec constant WARP_SIZE_IDX+1), subgroup size pinned to the warptile WARP element, no aligned variant.
++        auto add_narrow_n_cm1_mmq_tile = [&](std::vector<vk_tile_config>& configs, ggml_type type, uint32_t bm, uint32_t bn) {
++            constexpr uint32_t bk = 32;
++            const uint32_t itm = device->coopmat_int_m;
++            const uint32_t itn = device->coopmat_int_n;
++            const uint32_t itk = device->coopmat_int_k;
++            const uint32_t wm = std::max(itm, 16u);
++            const uint32_t wn = std::min(bn, std::max(itn, 16u));
++            if (itm == 0 || itn == 0 || itk == 0 ||
++                bm % wm != 0 || bn % wn != 0 ||
++                wm % itm != 0 || wn % itn != 0 || bk % itk != 0) {
++                return;
++            }
++            const uint32_t subgroup_count = (bm / wm) * (bn / wn);
++            const uint32_t workgroup_size = subgroup_count * cm1_sg;
++            if (cm1_sg == 0 || cm1_sg > itm * itn || (itm * itn) % cm1_sg != 0 ||
++                workgroup_size > device->properties.limits.maxComputeWorkGroupInvocations ||
++                workgroup_size > device->properties.limits.maxComputeWorkGroupSize[0]) {
++                return;
++            }
++            const std::vector<uint32_t> wt = {
++                workgroup_size, bm, bn, bk, wm, wn, 2,
++                itm, itn, itk, cm1_sg, (uint32_t)device->architecture, cm1_magic_bias
++            };
++            if (ggml_vk_matmul_cm1_int_shmem_support(device, wt, false, type)) {
++                configs.push_back({wt, {bm, bn, 1}, bk, bn});
++            }
++        };
+         auto cm1_create_mmq = [&](vk_matmul_pipeline_key key, const std::vector<vk_tile_config>& tc_base,
+                                   const std::string& name, size_t len, const char* data, uint32_t pc_size, uint32_t pc) {
+             spec_fn_t identity = [](const std::vector<uint32_t>& wt, bool) { return wt; };
+             auto tc = filter_tc(tc_base, key.type_a, key.mul_mat_id, true);
++            if (!key.mul_mat_id && !tc.empty()) {
++                add_narrow_n_cm1_mmq_tile(tc, key.type_a, 16, 16);
++                add_narrow_n_cm1_mmq_tile(tc, key.type_a, 64, 32);
++            }
+             if (!tc.empty()) create_mm_pipelines(key, tc, name, len, data, pc_size, pc, identity, false, false, 0, false, true);
+         };
+ 
+@@ -3862,11 +3901,15 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+ 
+                 const bool use_four_rows = is_rdna3_or_4 && i >= 4;
+                 const bool rdna4_amd_prop = device->architecture == AMD_RDNA4 && device->driver_id == vk::DriverId::eAmdProprietary;
++                static const uint32_t rows_env = [] {
++                    const char * e = getenv("GGML_VK_MMVQ_ROWS");
++                    return e ? (uint32_t) atoi(e) : 0u;
++                }();
+                 for (const auto & shader : shaders) {
+                     // Four rows can be slower for these quants on the AMD proprietary driver.
+                     const bool use_default_rows = rdna4_amd_prop &&
+                         (shader.type == GGML_TYPE_Q3_K || shader.type == GGML_TYPE_Q5_K || shader.type == GGML_TYPE_IQ4_XS);
+-                    const uint32_t rows = use_four_rows && !use_default_rows ? 4u : shader.default_rows;
++                    const uint32_t rows = (rows_env && is_rdna3_or_4) ? rows_env : (use_four_rows && !use_default_rows ? 4u : shader.default_rows);
+ 
+                     ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_q8_1_f32[w][shader.type][i],
+                                             shader.name, shader.shader_size, shader.shader_data, "main", mul_mat_vec_num_bindings,
+-- 
+2.55.0.windows.3
+
