@@ -5,6 +5,8 @@
   .\rocm\run.ps1 -ModelsDir D:\models\Muse-Glimmer-1.5-30B-GGUF -RocmBin C:\rocm\bin -Device ROCm0 -Ctx 131072 -KV q8_0 -Vision -Draft -DraftNMax 11
 #>
 param(
+    [string]$AtomicModel = '',
+    [ValidateRange(0,1)][double]$DraftPMin = 0,
     [string]$ModelsDir = '',
     [string]$Exe = '',
     [string]$RocmBin = '',
@@ -25,6 +27,10 @@ if (-not $ModelsDir) { $ModelsDir = Join-Path $root 'models' }
 if (-not $Exe) { $Exe = Join-Path $root 'bin-rocm\llama-server.exe' }
 if ($RocmBin) { $env:PATH = $RocmBin + ';' + $env:PATH }
 $main = Join-Path $ModelsDir 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+if ($AtomicModel) {
+    $main = $AtomicModel
+    if (-not $PSBoundParameters.ContainsKey('DraftNMax')) { $DraftNMax = 4 }
+}
 if (-not (Test-Path $main)) { throw "Model not found: $main (pass -ModelsDir)" }
 $llamaArgs = @(
     '-m', $main, '--alias', 'muse-glimmer-30b', '--host', '127.0.0.1', '--port', "$Port", '-dev', $Device, '-ngl', '99', '-fa', 'on',
@@ -36,6 +42,10 @@ if ($Draft) {
         '--spec-type', 'draft-dflash', '--spec-draft-n-max', "$DraftNMax", '--n-gpu-layers-draft', '99')
     if ($Device -notmatch ',') { $llamaArgs += @('--spec-draft-device', $Device) }
 }
+if ($Draft -and $DraftPMin -gt 0) {
+    $llamaArgs += @('--spec-draft-p-min', $DraftPMin.ToString([Globalization.CultureInfo]::InvariantCulture))
+}
+if ($Vision -and $Device -notmatch ',') { $llamaArgs += @('--mmproj-device', $Device) }
 if ($Ubatch -gt 0) { $llamaArgs += @('-ub', "$Ubatch") }
 if ($ExtraArgs.Count -gt 0) { $llamaArgs += $ExtraArgs }
 if ($DryRun) { Write-Host ($Exe + ' ' + ($llamaArgs -join ' ')); return }

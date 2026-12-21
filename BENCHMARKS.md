@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Current Windows builds, AtomicChat and Unsloth profiles, results and credits](NATIVE.md). Earlier measurements below use different workloads.
+
 All numbers on the testbed unless noted: Windows 11, AMD proprietary driver 32.0.32031.5009, Radeon RX 7900 XT
 (84 CU, 20 GB, 96 MB Infinity Cache), Muse-Glimmer 1.5 30B `Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf` (15.686 GB).
 Vulkan runs use `GGML_VK_DISABLE_CODEGEN=1` and `-fa on -ngl 99`.

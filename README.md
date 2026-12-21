@@ -1,5 +1,7 @@
 # Muse-Glimmer 1.5 30B on AMD RDNA 3 — tuned llama.cpp Vulkan kernels + ROCm recipe
 
+[Current Windows builds, AtomicChat and Unsloth profiles, results and credits](NATIVE.md). Earlier measurements below use different workloads.
+
 `llama.cpp` tuning for **Muse-Glimmer 1.5 30B** (dense hybrid-attention model, 27.85 B params, `UD-Q4_K_XL` 15.69 GB GGUF)
 on AMD RDNA 3 / 3.5 under Windows: the tuned Vulkan path (two patches on top of upstream `llama.cpp`) and the measured ROCm
 HIP recipe, with build, launch and benchmark scripts.

@@ -1,5 +1,7 @@
 # AtomicChat Muse-Glimmer IQ4_XS on the RX 7900 XT
 
+[Current Windows builds, AtomicChat and Unsloth profiles, results and credits](NATIVE.md). Earlier measurements below use different workloads.
+
 Weights: [AtomicChat Muse-Glimmer-1.5-30B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF/tree/bf8fdd74c85fb5203b6e015733f1a7621be8ac7d).
 
 | File | Bytes | SHA-256 |
