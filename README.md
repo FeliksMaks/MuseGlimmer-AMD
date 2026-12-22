@@ -1,17 +1,41 @@
-# Muse-Glimmer 1.5 30B on AMD RDNA 3 — tuned llama.cpp Vulkan kernels + ROCm recipe
+# Muse-Glimmer 1.5 30B on AMD RDNA 3 — Strata HIP, tuned llama.cpp Vulkan & ROCm HIP
+
+> **Attribution & Scope (Read First)**
+> Almost all of the inference engine code here is **upstream work** — credits upfront:
+> - **Strata `v0.2.38` (`strata-glimmer.exe`, fastest path below at `145.02 tok/s`):** **100% upstream [Strata](https://github.com/Niko1221/Strata)** prebuilt Windows ROCm 10.2.0 HIP binary (**0 lines of our code**). Our contribution: Windows benchmarking and flag discovery (`--prefill-chunk 1024 --kv q4_0 --kv-swa q8_0 --suffix 0`).
+> - **`llama.cpp` Vulkan (`+456 / -334` lines across 3 files):** upstream **[ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)** (MIT) plus **backported upstream PRs** — narrow-N `cm1` int8 tiles + env hooks (PR #34507 / issue #34078) and `cm1` int8 MMQ shader optimizations (PR #32395), rebased onto `f35cbcac1` (build 13501).
+> - **`llama.cpp` ROCm HIP patch (`rocm/patches/0001-mmvq-rdna3-q4k-iq4xs-nw8-r2.patch`):** **`+6` lines of our own C++/HIP** in `ggml/src/ggml-cuda/mmvq.cu` (`nwarps=8, rows=2` for `RDNA3_0` `Q4_K`/`IQ4_XS` decode, exact greedy MD5 parity).
+> - **Models:** **Unsloth** (`UD-Q4_K_XL` / `DFlash Q4_K_M` / `mmproj Q8_0`) and **AtomicChat** (`IQ4_XS`).
 
 [Current Windows builds, AtomicChat and Unsloth profiles, results and credits](NATIVE.md). Earlier measurements below use different workloads.
 
-`llama.cpp` tuning for **Muse-Glimmer 1.5 30B** (dense hybrid-attention model, 27.85 B params, `UD-Q4_K_XL` 15.69 GB GGUF)
-on AMD RDNA 3 / 3.5 under Windows: the tuned Vulkan path (two patches on top of upstream `llama.cpp`) and the measured ROCm
-HIP recipe, with build, launch and benchmark scripts.
+## Verified results (latest — RX 7900 XT 20 GB, Windows 11)
 
-Everything upstream is untouched `llama.cpp` (MIT). The Vulkan part changes 3 files (+456 / -334 lines): narrow-N cm1
-int8 MMQ tiles and two environment hooks (from upstream PR #34507 / issue #34078), plus the cm1 int8 MMQ shader
-optimizations from upstream PR #32395 re-based onto commit `f35cbcac1` (build 13501). The ROCm path needs no source patch
-for this model; this repository records the verified recipe, scripts and numbers for both backends.
+### Strata `v0.2.38` (`strata-glimmer.exe`, ROCm 10.2.0 HIP, `UD-Q4_K_XL` + DFlash `k=15`)
 
-## Verified results
+Chat-templated `repo_bench.py` prompts (`reasoning_effort=low`, `max_tokens=1024`, `--prefill-chunk 1024`, exact Muse Glimmer Jinja template):
+
+| Config | `code` (1024 tok) | `en` (story) | `tech` (B-tree) | `pp512` (prefill) |
+| :--- | ---: | ---: | ---: | ---: |
+| `llama-server` ROCm *(previous best, `repo_bench.py`)* | `107.8 eff / 129.3 vis` | — | — | `979.7` |
+| Strata `v0.2.38` `--kv q8_0 --suffix 0` | **`113.92 tok/s`** | `45.55 tok/s` | `69.89 tok/s` | **`919.9`** |
+| Strata `v0.2.38` `--kv q4_0 --kv-swa q8_0 --suffix 0` | **`145.02 tok/s`** *(+34.5% eff)* | **`50.59 tok/s`** | **`71.66 tok/s`** | **`919.9`** |
+| Strata `v0.2.38` `--kv q4_0 --kv-swa q8_0 --suffix auto` | `116.14 tok/s` | `50.90 tok/s` | `65.48 tok/s` | `919.9` |
+
+*(Notes: `q4_0` KV shifts greedy trajectory slightly vs `q8_0`; `--suffix 0` beats `--suffix auto` on both `code` and `tech`. Raw `palindrome` hit `103.37` w/ `q8_0 --suffix auto`, **`115.92`** w/ `--kv q4_0 --kv-swa q8_0 --suffix 0`, **`115.51`** w/ `--kv nvfp4 --suffix 0`; `plain --suffix 0`: `42.24 tok/s`. `AtomicChat IQ4_XS`: `pp512 600.3`, plain `39.53`, DFlash `k=15` **`99.05 tok/s`**. `--prefill-chunk` sweep (`pp512`): `256 → 712.4`, `512 → 907.6`, **`1024 → 919.9 tok/s`**.)*
+
+### `llama.cpp` HIP `MMVQ_PARAMETERS_RDNA3_0` Patch (`+6` lines, `rocm/patches/`)
+
+Upstream `RDNA3_0` fell through to `nwarps=1, rows=1` for `Q4_K` and `IQ4_XS` (`ggml_cuda_prefetch_l2` is a no-op on HIP). Promoting `nwarps=8, rows=2` (`ncols_dst=1`, RX 7900 XT `llama-bench -ngl 99 -fa 1 -p 512 -n 128 -r 2`):
+
+| Model | `nw1/r1` (stock) | **`nw8/r2` (patched)** | Change | Greedy 128-tok MD5 Parity |
+| :--- | ---: | ---: | ---: | :---: |
+| `UD-Q4_K_XL` | `38.66 ± 0.03` | **`40.40–40.43 tok/s`** (`pp512 961.3`) | **`+4.6%`** | Exact (`9899e101a4db244984fe132b95def012`) |
+| `AtomicChat IQ4_XS` | `40.86 ± 0.01` | **`41.35–41.37 tok/s`** (`pp512 1015–1022`) | **`+1.2%`** | Exact (`89b3f3243690c397ea8144b4ddcfeb`) |
+
+---
+
+## Earlier `llama.cpp` Vulkan & Stock ROCm Results
 
 Model: `Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf` + `dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf` + `mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf`
 (from `unsloth/Muse-Glimmer-1.5-30B-GGUF`).
